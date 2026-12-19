@@ -1,0 +1,102 @@
+name: Build uYouEnhanced components
+
+on:
+  push:
+    branches: [build/uyou-local-21495]
+    paths:
+      - .github/workflows/build-components.yml
+      - Makefile
+      - Sources/**
+      - Tweaks/**
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      THEOS: ${{ github.workspace }}/theos
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_UPGRADE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: project
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: theos/theos
+          ref: bdd2cd1d2fb7b749d43e4bd97df2e36fa2343bdd
+          path: theos
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: qnblackcat/theos-jailed
+          ref: 662fd704aed27b8956bcfe52a35e2b676921ab42
+          path: theos-jailed
+          persist-credentials: false
+
+      - name: Set up Theos and the iOS 26.5 SDK
+        run: |
+          set -euo pipefail
+          brew install make gnu-sed
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          git clone --quiet -n --filter=tree:0 https://github.com/aricloverALT/sdks.git sdks
+          git -C sdks sparse-checkout set --no-cone /iPhoneOS26.5.sdk/
+          git -C sdks checkout --quiet 4a48e5409f8ea6ac422c44d91b86fa0f8ae010ff
+          mkdir -p "$THEOS/sdks"
+          mv sdks/iPhoneOS26.5.sdk "$THEOS/sdks/"
+          ./theos-jailed/install
+
+      - name: Compile arm64 libraries with iSponsorBlock and YTUHD
+        working-directory: project
+        run: |
+          set -euo pipefail
+          # Only compile the open components. Skip the binary uYou download
+          # and the packaging hooks, which require an app on the build host.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("Makefile")
+          src = path.read_text()
+          start = src.index("before-all::")
+          end = src.index("before-package::", start)
+          path.write_text(src[:start] + src[end:])
+          PY
+          make all THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1 \
+            TWEAKS="DontEatMyContent FLEX ReturnYouTubeDislikes YTABConfig YTHoldForSpeed YTClassicVideoQuality YTIcons YTweaks YouLoop YouMute YouPiP YouQuality YouSlider YouSpeed YouTimeStamp iSponsorBlock YTUHD"
+
+      - name: Prepare libraries for local assembly
+        working-directory: project
+        run: |
+          set -euo pipefail
+          mkdir -p ../components
+          for name in uYouEnhanced iSponsorBlock YTUHD YTVideoOverlay YouGroupSettings \
+            DontEatMyContent libFLEX YouTubeDislikesReturn YTABConfig YTHoldForSpeed \
+            YTClassicVideoQuality YTIcons YTweaks YouLoop YouMute YouPiP YouQuality \
+            YouSlider YouSpeed YouTimeStamp libcolorpicker; do
+            dst="../components/$name.dylib"
+            cp ".theos/obj/$name.dylib" "$dst"
+            xcrun lipo -verify_arch arm64 "$dst"
+            xcrun install_name_tool -id "@rpath/$name.dylib" \
+              -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
+                @rpath/CydiaSubstrate.framework/CydiaSubstrate "$dst"
+            xcrun otool -L "$dst"
+          done
+          cd ../components
+          shasum -a 256 *.dylib > SHA256SUMS
+
+      - name: Upload compiled components only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: uYouEnhanced-components-arm64
+          path: components/
+          if-no-files-found: error
+          retention-days: 1
