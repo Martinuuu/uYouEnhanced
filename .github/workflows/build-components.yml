@@ -46,6 +46,12 @@ jobs:
       - name: Set up Theos and the iOS 26.5 SDK
         run: |
           set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64 \
+            -o "$RUNNER_TEMP/ldid"
+          echo "d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6  $RUNNER_TEMP/ldid" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/ldid"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           brew install make gnu-sed
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
@@ -84,7 +90,7 @@ jobs:
             YouSlider YouSpeed YouTimeStamp libcolorpicker; do
             dst="../components/$name.dylib"
             cp ".theos/obj/$name.dylib" "$dst"
-            xcrun lipo -verify_arch arm64 "$dst"
+            xcrun lipo -archs "$dst" | grep -qw arm64
             xcrun install_name_tool -id "@rpath/$name.dylib" \
               -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
                 @rpath/CydiaSubstrate.framework/CydiaSubstrate "$dst"
